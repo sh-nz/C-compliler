@@ -1,0 +1,54 @@
+name: Build C++ Compiler APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the project (unzip if a project zip is in the repo)
+        run: |
+          ZIP=$(ls cpp_compiler*.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$ZIP" ]; then
+            echo "Unzipping $ZIP"
+            mkdir -p _project
+            unzip -q -o "$ZIP" -d _project
+            if [ ! -f _project/settings.gradle ] && [ "$(ls -1 _project | wc -l)" = "1" ]; then
+              echo "PROJECT_DIR=_project/$(ls -1 _project)" >> "$GITHUB_ENV"
+            else
+              echo "PROJECT_DIR=_project" >> "$GITHUB_ENV"
+            fi
+          else
+            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Make sure the Android platform is installed
+        continue-on-error: true
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" || true
+
+      - name: Build debug APK
+        run: |
+          cd "$PROJECT_DIR"
+          gradle assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CppCompiler-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
