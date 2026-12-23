@@ -11,6 +11,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Works both ways:
+      #  1) the repo holds the project files directly, or
+      #  2) the repo holds only cpp_compiler_github_build.zip (+ this workflow)
       - name: Find the project (unzip if a project zip is in the repo)
         run: |
           ZIP=$(ls cpp_compiler*.zip 2>/dev/null | head -n 1 || true)
@@ -39,13 +42,28 @@ jobs:
       - name: Make sure the Android platform is installed
         continue-on-error: true
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" || true
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKM" ]; then
+            yes | "$SDKM" --licenses > /dev/null || true
+            "$SDKM" "platforms;android-35" "build-tools;35.0.0" || true
+          else
+            echo "sdkmanager not found, using the SDK that is already on the runner"
+          fi
 
-      - name: Build debug APK
+      # The download servers (Maven Central / Gradle plugins) sometimes answer
+      # "429 Too Many Requests". Waiting and trying again fixes it.
+      - name: Build debug APK (retries if the download servers say "too many requests")
         run: |
           cd "$PROJECT_DIR"
-          gradle assembleDebug --no-daemon --stacktrace
+          for i in 1 2 3 4; do
+            if gradle assembleDebug --no-daemon --stacktrace; then
+              exit 0
+            fi
+            echo "Build attempt $i failed. Waiting before trying again..."
+            sleep $((i * 45))
+          done
+          echo "The build failed 4 times in a row."
+          exit 1
 
       - uses: actions/upload-artifact@v4
         with:
